@@ -51,7 +51,7 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
             // Create the final compressed version
             // Note: Noticed some hanging issues when using the async version to add existing tar archives;
             // however, the issues seem to disappear when utilizing the sync version
-            tar.c({ cwd: tmpdir(), gzip: true, sync: true, file: context.tarFilePath }, [`@${path.basename(tempTarFilePath)}`]);
+            tar.createSync({ cwd: tmpdir(), gzip: true, file: context.tarFilePath }, [`@${path.basename(tempTarFilePath)}`]);
 
             try {
                 // Remove temporarily created resources
