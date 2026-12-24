@@ -34,6 +34,7 @@ const envFileListStepContext: string = 'envFileListStepItem';
 
 export class EnvFileListStep<T extends EnvFileListContext> extends AzureWizardPromptStep<T> {
     private _setEnvironmentVariableOption?: SetEnvironmentVariableOption;
+    private _usedExistingWithoutPrompt?: boolean;
 
     constructor(public readonly options?: EnvFileListStepOptions) {
         super();
@@ -42,8 +43,25 @@ export class EnvFileListStep<T extends EnvFileListContext> extends AzureWizardPr
     public async configureBeforePrompt(context: T): Promise<void> {
         if (context.environmentVariables?.length === 0) {
             context.telemetry.properties.environmentVariableFileCount = '0';
-            this._setEnvironmentVariableOption = SetEnvironmentVariableOption.NoDotEnv;
-            this.outputLogs(context, SetEnvironmentVariableOption.NoDotEnv);
+
+            const existingData = this.getExistingData(context);
+            if (existingData?.length) {
+                context.environmentVariables = existingData;
+                this._usedExistingWithoutPrompt = true;
+                this._setEnvironmentVariableOption = SetEnvironmentVariableOption.UseExisting;
+            } else {
+                this._setEnvironmentVariableOption = SetEnvironmentVariableOption.NoDotEnv;
+            }
+            this.outputLogs(context, this._setEnvironmentVariableOption);
+        }
+    }
+
+    public undo(context: T): void {
+        // The wizard only resets values that were unset before this step, so restore the initial empty list ourselves.
+        // Otherwise, going back and choosing a different container app would deploy the previous app's variables.
+        if (this._usedExistingWithoutPrompt) {
+            context.environmentVariables = [];
+            this._usedExistingWithoutPrompt = false;
         }
     }
 
@@ -77,6 +95,11 @@ export class EnvFileListStep<T extends EnvFileListContext> extends AzureWizardPr
             value: context.envPath ?? localize('useExisting', 'Use existing configuration'),
             contextPropertyName: 'envPath'
         };
+    }
+
+    private getExistingData(context: T): EnvironmentVar[] | undefined {
+        const containersIdx: number = context.containersIdx ?? 0;
+        return context.template?.containers?.[containersIdx]?.env ?? context.containerApp?.template?.containers?.[containersIdx]?.env;
     }
 
     private async promptForEnvPath(context: T, showHasExistingData?: boolean): Promise<string | undefined> {
@@ -156,7 +179,11 @@ export class EnvFileListStep<T extends EnvFileListContext> extends AzureWizardPr
                     stepId: this.id
                 })
             );
-            ext.outputChannel.appendLog(localize('savedEnvVarsFileMessage', 'Saved environment variables using provided .env file "{0}".', context.envPath));
+            // Draft commands update the revision draft, whose variables can differ from the existing data
+            const replacesExisting: boolean = !context.isDraftCommand && !!this.getExistingData(context)?.length;
+            ext.outputChannel.appendLog(replacesExisting ?
+                localize('replaceEnvVarsFileMessage', 'Existing environment variables will be replaced using provided .env file "{0}".', context.envPath) :
+                localize('savedEnvVarsFileMessage', 'Saved environment variables using provided .env file "{0}".', context.envPath));
         } else if (setEnvironmentVariableOption === SetEnvironmentVariableOption.UseExisting) {
             prependOrInsertAfterLastInfoChild(context,
                 new ActivityChildItem({
@@ -167,7 +194,9 @@ export class EnvFileListStep<T extends EnvFileListContext> extends AzureWizardPr
                     stepId: this.id
                 }) as ActivityInfoChild,
             );
-            ext.outputChannel.appendLog(localize('useExistingEnvVarsMessage', 'Used existing environment variable configuration.'));
+            ext.outputChannel.appendLog(context.isDraftCommand ?
+                localize('useExistingEnvVarsMessage', 'Used existing environment variable configuration.') :
+                localize('keepExistingEnvVarsMessage', 'Existing environment variables will be kept for the updated container.'));
         }
     }
 }
