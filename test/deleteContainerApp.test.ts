@@ -160,29 +160,68 @@ suite('Delete container apps and environments', () => {
             ]);
         });
 
-        test('skips a missing app and deletes the rest when deleting an environment', async () => {
-            respond = response => requests.length === 1 ? send(response, 404, { error: { code: 'ResourceNotFound', message: 'Not found.' } }) : send(response, 204);
-            const context = {
-                ...await createContext(),
-                containerApps: [{ name: 'app-1', resourceGroup: 'group' }, { name: 'app-2', resourceGroup: 'group' }],
-                skipMissingContainerApps: true,
-            } as unknown as IDeleteContainerAppWizardContext;
+        suite('apps of an environment', () => {
+            const groupPath = '/subscriptions/subscription/resourceGroups/group/providers/Microsoft.App/containerApps';
 
-            await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
-            assert.deepStrictEqual(logs, ['Container app "app-1" no longer exists.', 'Deleted container app "app-2".']);
-        });
+            async function deleteApps(): Promise<void> {
+                const context = {
+                    ...await createContext(),
+                    containerApps: [{ name: 'app-1', resourceGroup: 'group' }, { name: 'app-2', resourceGroup: 'group' }],
+                    skipMissingContainerApps: true,
+                } as unknown as IDeleteContainerAppWizardContext;
+                await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
+            }
 
-        test('still fails for other errors when deleting an environment', async () => {
-            respond = response => send(response, 409);
-            const context = {
-                ...await createContext(),
-                containerApps: [{ name: 'app-1', resourceGroup: 'group' }, { name: 'app-2', resourceGroup: 'group' }],
-                skipMissingContainerApps: true,
-            } as unknown as IDeleteContainerAppWizardContext;
+            for (const code of ['ResourceNotFound', 'ResourceGroupNotFound']) {
+                test(`skips a missing app without sending a delete and deletes the rest (${code})`, async () => {
+                    respond = (response, method) => {
+                        if (requests.length === 1) {
+                            send(response, 404, { error: { code, message: 'Not found.' } });
+                        } else if (method === 'GET') {
+                            send(response, 200, { location: 'eastus' });
+                        } else {
+                            send(response, 204);
+                        }
+                    };
 
-            await assert.rejects(new DeleteAllContainerAppsStep().execute(context, { report: () => undefined }));
-            assert.strictEqual(requests.length, 1);
-            assert.deepStrictEqual(logs, []);
+                    await deleteApps();
+                    assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `GET ${groupPath}/app-2`, `DELETE ${groupPath}/app-2`]);
+                    assert.deepStrictEqual(logs, ['Container app "app-1" no longer exists.', 'Deleted container app "app-2".']);
+                });
+            }
+
+            test('stops when checking an accepted delete returns a 404', async () => {
+                respond = (response, method, endpoint) => {
+                    if (method === 'DELETE') {
+                        response.setHeader('azure-asyncoperation', `${endpoint}/operation`);
+                        send(response, 202);
+                    } else if (requests.at(-1) === 'GET /operation') {
+                        send(response, 404, { error: { code: 'ResourceNotFound', message: 'Operation not found.' } });
+                    } else {
+                        send(response, 200, { location: 'eastus' });
+                    }
+                };
+
+                await assert.rejects(deleteApps(), /Operation not found/);
+                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `DELETE ${groupPath}/app-1`, 'GET /operation']);
+                assert.deepStrictEqual(logs, []);
+            });
+
+            test('stops on a 404 that does not prove the app is gone', async () => {
+                respond = response => send(response, 404, { error: { code: 'SubscriptionNotFound', message: 'Subscription not found.' } });
+
+                await assert.rejects(deleteApps(), /Subscription not found/);
+                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`]);
+                assert.deepStrictEqual(logs, []);
+            });
+
+            test('stops when a delete fails', async () => {
+                respond = (response, method) => method === 'GET' ? send(response, 200, { location: 'eastus' }) : send(response, 409);
+
+                await assert.rejects(deleteApps(), error => parseError(error).errorType === '409');
+                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `DELETE ${groupPath}/app-1`]);
+                assert.deepStrictEqual(logs, []);
+            });
         });
     });
 

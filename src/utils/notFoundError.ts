@@ -5,8 +5,12 @@
 
 import { isRestError } from "@azure/core-rest-pipeline";
 
+/**
+ * Only matches codes that prove the resource is gone. Other 404s, such as "SubscriptionNotFound", do not.
+ */
 export function isNotFoundError(error: unknown): boolean {
-    return isRestError(error) && error.statusCode === 404;
+    return isRestError(error) && error.statusCode === 404 &&
+        (error.code === 'ResourceNotFound' || error.code === 'ResourceGroupNotFound');
 }
 
 /**

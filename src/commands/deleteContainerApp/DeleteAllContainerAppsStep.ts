@@ -25,14 +25,22 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
 
             progress.report({ message: deleting });
 
-            try {
-                await webClient.containerApps.beginDeleteAndWait(resourceGroup, containerAppName);
-            } catch (error) {
-                if (context.skipMissingContainerApps && isNotFoundError(error)) {
+            if (context.skipMissingContainerApps) {
+                try {
+                    await webClient.containerApps.get(resourceGroup, containerAppName);
+                } catch (error) {
+                    if (!isNotFoundError(error)) {
+                        throw error;
+                    }
+
                     ext.outputChannel.appendLog(localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', containerAppName));
                     continue;
                 }
+            }
 
+            try {
+                await webClient.containerApps.beginDeleteAndWait(resourceGroup, containerAppName);
+            } catch (error) {
                 if (!isSuccessStatusError(error)) {
                     throw error;
                 }
