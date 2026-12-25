@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { type ContainerAppsAPIClient } from "@azure/arm-appcontainers";
+import { type ContainerApp, type ContainerAppsAPIClient } from "@azure/arm-appcontainers";
 import { AzureWizardExecuteStep } from "@microsoft/vscode-azext-utils";
 import { type Progress } from "vscode";
 import { ext } from "../../extensionVariables";
@@ -25,15 +25,26 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
 
             progress.report({ message: deleting });
 
-            if (context.skipMissingContainerApps) {
+            if (context.managedEnvironmentId) {
+                let containerApp: ContainerApp;
                 try {
-                    await webClient.containerApps.get(resourceGroup, containerAppName);
+                    containerApp = await webClient.containerApps.get(resourceGroup, containerAppName);
                 } catch (error) {
                     if (!isNotFoundError(error)) {
                         throw error;
                     }
 
                     ext.outputChannel.appendLog(localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', containerAppName));
+                    continue;
+                }
+
+                if (!containerApp.managedEnvironmentId) {
+                    throw new Error(localize('containerAppEnvironmentUnknown', 'Container app "{0}" was not deleted because its environment could not be verified.', containerAppName));
+                }
+
+                // The app may have been recreated in another environment since the apps were listed
+                if (containerApp.managedEnvironmentId.toLowerCase() !== context.managedEnvironmentId.toLowerCase()) {
+                    ext.outputChannel.appendLog(localize('containerAppInOtherEnvironment', 'Skipped container app "{0}" because it now belongs to another environment.', containerAppName));
                     continue;
                 }
             }

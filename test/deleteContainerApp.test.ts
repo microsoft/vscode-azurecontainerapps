@@ -162,12 +162,17 @@ suite('Delete container apps and environments', () => {
 
         suite('apps of an environment', () => {
             const groupPath = '/subscriptions/subscription/resourceGroups/group/providers/Microsoft.App/containerApps';
+            const environmentId = '/subscriptions/subscription/resourceGroups/group/providers/Microsoft.App/managedEnvironments/environment';
+
+            function sendApp(response: ServerResponse, managedEnvironmentId: string | undefined = environmentId): void {
+                send(response, 200, { location: 'eastus', properties: { managedEnvironmentId } });
+            }
 
             async function deleteApps(): Promise<void> {
                 const context = {
                     ...await createContext(),
                     containerApps: [{ name: 'app-1', resourceGroup: 'group' }, { name: 'app-2', resourceGroup: 'group' }],
-                    skipMissingContainerApps: true,
+                    managedEnvironmentId: environmentId,
                 } as unknown as IDeleteContainerAppWizardContext;
                 await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
             }
@@ -178,7 +183,7 @@ suite('Delete container apps and environments', () => {
                         if (requests.length === 1) {
                             send(response, 404, { error: { code, message: 'Not found.' } });
                         } else if (method === 'GET') {
-                            send(response, 200, { location: 'eastus' });
+                            sendApp(response);
                         } else {
                             send(response, 204);
                         }
@@ -198,7 +203,7 @@ suite('Delete container apps and environments', () => {
                     } else if (requests.at(-1) === 'GET /operation') {
                         send(response, 404, { error: { code: 'ResourceNotFound', message: 'Operation not found.' } });
                     } else {
-                        send(response, 200, { location: 'eastus' });
+                        sendApp(response);
                     }
                 };
 
@@ -215,8 +220,37 @@ suite('Delete container apps and environments', () => {
                 assert.deepStrictEqual(logs, []);
             });
 
+            test('skips an app that moved to another environment and deletes the rest', async () => {
+                respond = (response, method) => {
+                    if (method === 'DELETE') {
+                        send(response, 204);
+                    } else {
+                        sendApp(response, requests.length === 1 ? `${environmentId}-2` : environmentId);
+                    }
+                };
+
+                await deleteApps();
+                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `GET ${groupPath}/app-2`, `DELETE ${groupPath}/app-2`]);
+                assert.deepStrictEqual(logs, ['Skipped container app "app-1" because it now belongs to another environment.', 'Deleted container app "app-2".']);
+            });
+
+            test('deletes an app when its environment id only differs in case', async () => {
+                respond = (response, method) => method === 'DELETE' ? send(response, 204) : sendApp(response, environmentId.toUpperCase());
+
+                await deleteApps();
+                assert.deepStrictEqual(logs, ['Deleted container app "app-1".', 'Deleted container app "app-2".']);
+            });
+
+            test('stops when the environment id of an app is missing', async () => {
+                respond = (response, method) => method === 'DELETE' ? send(response, 204) : send(response, 200, { location: 'eastus', properties: {} });
+
+                await assert.rejects(deleteApps(), /Container app "app-1" was not deleted because its environment could not be verified/);
+                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`]);
+                assert.deepStrictEqual(logs, []);
+            });
+
             test('stops when a delete fails', async () => {
-                respond = (response, method) => method === 'GET' ? send(response, 200, { location: 'eastus' }) : send(response, 409);
+                respond = (response, method) => method === 'GET' ? sendApp(response) : send(response, 409);
 
                 await assert.rejects(deleteApps(), error => parseError(error).errorType === '409');
                 assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `DELETE ${groupPath}/app-1`]);
@@ -346,20 +380,20 @@ suite('Delete container apps and environments', () => {
         test('deletes the apps of an environment in their own resource groups', async () => {
             const prompts: string[] = [];
             let containerApps: IDeleteContainerAppWizardContext['containerApps'] | undefined;
-            let skipMissing: boolean | undefined;
+            let managedEnvironmentId: string | undefined;
             let environmentDeleted = false;
             ext.branchDataProvider = { refresh: () => undefined } as unknown as typeof ext.branchDataProvider;
             ManagedEnvironmentItem.Get = async () => environment;
             ContainerAppItem.List = async () => [{ ...app, resourceGroup: 'group-1' }, { ...app, resourceGroup: 'group-2' }];
             DeleteAllContainerAppsStep.prototype.execute = async context => {
                 containerApps = context.containerApps;
-                skipMissing = context.skipMissingContainerApps;
+                managedEnvironmentId = context.managedEnvironmentId;
             };
             DeleteManagedEnvironmentStep.prototype.execute = async () => { environmentDeleted = true; };
 
             await deleteEnvironment(prompts);
             assert.deepStrictEqual(containerApps, [{ name: 'app', resourceGroup: 'group-1' }, { name: 'app', resourceGroup: 'group-2' }]);
-            assert.strictEqual(skipMissing, true);
+            assert.strictEqual(managedEnvironmentId, environmentId);
             assert.strictEqual(environmentDeleted, true);
             assert.strictEqual(prompts.length, 1);
             assert.match(prompts[0], /delete 2 container app\(s\)/);

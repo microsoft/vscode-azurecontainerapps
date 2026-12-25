@@ -9,6 +9,6 @@ export interface IDeleteContainerAppWizardContext extends IActionContext, Execut
     subscription: ISubscriptionContext;
     // An app can be in a different resource group than its environment, so each app needs its own
     containerApps: { name: string; resourceGroup: string }[];
-    // Set when the apps are only deleted to make way for deleting their environment
-    skipMissingContainerApps?: boolean;
+    // Set when the apps are deleted with their environment. Apps that are gone or now belong to another environment are skipped.
+    managedEnvironmentId?: string;
 }
