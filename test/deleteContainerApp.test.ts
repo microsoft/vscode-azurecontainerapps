@@ -172,7 +172,7 @@ suite('Delete container apps and environments', () => {
                 await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
             }
 
-            for (const code of ['ResourceNotFound', 'ResourceGroupNotFound']) {
+            for (const code of ['ResourceNotFound', 'ResourceGroupNotFound', 'ContainerAppNotFound', 'ManagedEnvironmentNotFound']) {
                 test(`skips a missing app without sending a delete and deletes the rest (${code})`, async () => {
                     respond = (response, method) => {
                         if (requests.length === 1) {
