@@ -143,7 +143,7 @@ export class ContainerAppItem implements ContainerAppsItem, RevisionsDraftModel 
         const subContext = createSubscriptionContext(subscription);
         const client: ContainerAppsAPIClient = await createContainerAppsAPIClient([context, subContext]);
         return (await uiUtils.listAllIterator(client.containerApps.listBySubscription()))
-            .filter(ca => ca.managedEnvironmentId && ca.managedEnvironmentId === managedEnvironmentId)
+            .filter(ca => ca.managedEnvironmentId?.toLowerCase() === managedEnvironmentId.toLowerCase())
             .map(ContainerAppItem.CreateContainerAppModel);
     }
 

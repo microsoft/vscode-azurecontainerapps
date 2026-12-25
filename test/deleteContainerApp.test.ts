@@ -6,6 +6,7 @@
 import { KnownActiveRevisionsMode } from '@azure/arm-appcontainers';
 import { RestError } from '@azure/core-rest-pipeline';
 import { Environment } from '@azure/ms-rest-azure-env';
+import { uiUtils } from '@microsoft/vscode-azext-azureutils';
 import { createTestActionContext, DialogResponses, parseError, TreeElementStateManager, type IActionContext } from '@microsoft/vscode-azext-utils';
 import { type AzureResource, type AzureSubscription } from '@microsoft/vscode-azureresources-api';
 import * as assert from 'assert';
@@ -264,6 +265,7 @@ suite('Delete container apps and environments', () => {
         const appId = '/subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/containerApps/app';
         const originalGet = ContainerAppItem.Get;
         const originalList = ContainerAppItem.List;
+        const originalListAllIterator = uiUtils.listAllIterator;
         const originalGetEnvironment = ManagedEnvironmentItem.Get;
         const originalExecute = DeleteAllContainerAppsStep.prototype.execute;
         const originalExecuteEnvironment = DeleteManagedEnvironmentStep.prototype.execute;
@@ -308,6 +310,7 @@ suite('Delete container apps and environments', () => {
         teardown(() => {
             ContainerAppItem.Get = originalGet;
             ContainerAppItem.List = originalList;
+            Object.assign(uiUtils, { listAllIterator: originalListAllIterator });
             ManagedEnvironmentItem.Get = originalGetEnvironment;
             DeleteAllContainerAppsStep.prototype.execute = originalExecute;
             DeleteManagedEnvironmentStep.prototype.execute = originalExecuteEnvironment;
@@ -397,6 +400,19 @@ suite('Delete container apps and environments', () => {
             assert.strictEqual(environmentDeleted, true);
             assert.strictEqual(prompts.length, 1);
             assert.match(prompts[0], /delete 2 container app\(s\)/);
+        });
+
+        test('lists the apps of an environment when its id only differs in case', async () => {
+            Object.assign(uiUtils, {
+                listAllIterator: async () => [
+                    { ...app, managedEnvironmentId: environmentId.toUpperCase() },
+                    { ...app, name: 'other-environment', managedEnvironmentId: `${environmentId}-2` },
+                    { ...app, name: 'no-environment', managedEnvironmentId: undefined },
+                ],
+            });
+
+            const containerApps = await ContainerAppItem.List(await createTestActionContext(), subscription, environmentId);
+            assert.deepStrictEqual(containerApps.map(ca => ca.name), ['app']);
         });
 
         test('says that a missing environment no longer exists and refreshes the tree', async () => {
