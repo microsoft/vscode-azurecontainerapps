@@ -30,7 +30,7 @@ export async function deleteManagedEnvironment(context: IActionContext, node?: M
         subscription: createSubscriptionContext(subscription),
         resourceGroupName: resourceGroupName,
         managedEnvironmentName: managedEnvironment.name,
-        containerAppNames: containerApps.map(ca => ca.name),
+        containerApps: containerApps.map(({ name, resourceGroup }) => ({ name, resourceGroup })),
     };
 
     const wizard = new AzureWizard<IDeleteManagedEnvironmentContext>(wizardContext, {

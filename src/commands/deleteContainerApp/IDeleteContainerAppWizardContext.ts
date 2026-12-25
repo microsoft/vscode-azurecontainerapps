@@ -7,6 +7,6 @@ import { type ExecuteActivityContext, type IActionContext, type ISubscriptionCon
 
 export interface IDeleteContainerAppWizardContext extends IActionContext, ExecuteActivityContext {
     subscription: ISubscriptionContext;
-    resourceGroupName: string;
-    containerAppNames: string | string[];
+    // An app can be in a different resource group than its environment, so each app needs its own
+    containerApps: { name: string; resourceGroup: string }[];
 }

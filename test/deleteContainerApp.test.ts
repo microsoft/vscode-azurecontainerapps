@@ -6,17 +6,19 @@
 import { KnownActiveRevisionsMode } from '@azure/arm-appcontainers';
 import { RestError } from '@azure/core-rest-pipeline';
 import { Environment } from '@azure/ms-rest-azure-env';
-import { createTestActionContext, parseError, TreeElementStateManager, type IActionContext } from '@microsoft/vscode-azext-utils';
-import { type AzureSubscription } from '@microsoft/vscode-azureresources-api';
+import { createTestActionContext, DialogResponses, parseError, TreeElementStateManager, type IActionContext } from '@microsoft/vscode-azext-utils';
+import { type AzureResource, type AzureSubscription } from '@microsoft/vscode-azureresources-api';
 import * as assert from 'assert';
 import { createServer, type Server, type ServerResponse } from 'http';
 import { type AddressInfo } from 'net';
 import { DeleteAllContainerAppsStep } from '../src/commands/deleteContainerApp/DeleteAllContainerAppsStep';
 import { type IDeleteContainerAppWizardContext } from '../src/commands/deleteContainerApp/IDeleteContainerAppWizardContext';
 import { DeleteManagedEnvironmentStep } from '../src/commands/deleteManagedEnvironment/DeleteManagedEnvironmentStep';
+import { deleteManagedEnvironment } from '../src/commands/deleteManagedEnvironment/deleteManagedEnvironment';
 import { type IDeleteManagedEnvironmentContext } from '../src/commands/deleteManagedEnvironment/IDeleteManagedEnvironmentContext';
 import { ext } from '../src/extensionVariables';
 import { ContainerAppItem, type ContainerAppModel } from '../src/tree/ContainerAppItem';
+import { ManagedEnvironmentItem } from '../src/tree/ManagedEnvironmentItem';
 
 suite('Delete container apps and environments', () => {
     let originalOutputChannel: typeof ext.outputChannel;
@@ -36,15 +38,21 @@ suite('Delete container apps and environments', () => {
     suite('execute steps', () => {
         let server: Server;
         let respond: (response: ServerResponse, method: string | undefined, endpoint: string) => void;
+        let requests: string[];
 
         suiteSetup(async function (this: Mocha.Context): Promise<void> {
             // The clients load the SDK on first use, which can take longer than the timeout of a single test
             this.timeout(60 * 1000);
             await import('@azure/arm-appcontainers');
 
-            server = createServer((request, response) => respond(response, request.method, getEndpoint()));
+            server = createServer((request, response) => {
+                requests.push(`${request.method} ${request.url?.split('?')[0]}`);
+                respond(response, request.method, getEndpoint());
+            });
             await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
         });
+
+        setup(() => { requests = []; });
 
         suiteTeardown(async () => {
             server.closeAllConnections();
@@ -79,7 +87,7 @@ suite('Delete container apps and environments', () => {
                 name: 'container app',
                 deletedLog: 'Deleted container app "app".',
                 execute: async () => {
-                    const context = { ...await createContext(), containerAppNames: 'app' } as unknown as IDeleteContainerAppWizardContext;
+                    const context = { ...await createContext(), containerApps: [{ name: 'app', resourceGroup: 'resource-group' }] } as unknown as IDeleteContainerAppWizardContext;
                     await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
                 },
             },
@@ -87,7 +95,7 @@ suite('Delete container apps and environments', () => {
                 name: 'environment',
                 deletedLog: 'Deleted container apps environment "environment".',
                 execute: async () => {
-                    const context = { ...await createContext(), managedEnvironmentName: 'environment', containerAppNames: [] } as unknown as IDeleteManagedEnvironmentContext;
+                    const context = { ...await createContext(), managedEnvironmentName: 'environment', containerApps: [] } as unknown as IDeleteManagedEnvironmentContext;
                     await new DeleteManagedEnvironmentStep().execute(context, { report: () => undefined });
                 },
             },
@@ -137,13 +145,30 @@ suite('Delete container apps and environments', () => {
                 assert.deepStrictEqual(logs, [deletedLog]);
             });
         }
+
+        test('deletes each container app in its own resource group', async () => {
+            respond = response => send(response, 204);
+            const context = {
+                ...await createContext(),
+                containerApps: [{ name: 'app', resourceGroup: 'group-1' }, { name: 'app', resourceGroup: 'group-2' }],
+            } as unknown as IDeleteContainerAppWizardContext;
+
+            await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
+            assert.deepStrictEqual(requests, [
+                'DELETE /subscriptions/subscription/resourceGroups/group-1/providers/Microsoft.App/containerApps/app',
+                'DELETE /subscriptions/subscription/resourceGroups/group-2/providers/Microsoft.App/containerApps/app',
+            ]);
+        });
     });
 
-    suite('container app item', () => {
+    suite('commands', () => {
         const environmentId = '/subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/managedEnvironments/environment';
         const appId = '/subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/containerApps/app';
         const originalGet = ContainerAppItem.Get;
+        const originalList = ContainerAppItem.List;
         const originalExecute = DeleteAllContainerAppsStep.prototype.execute;
+        const originalExecuteEnvironment = DeleteManagedEnvironmentStep.prototype.execute;
+        const originalBranchDataProvider = ext.branchDataProvider;
         let originalState: typeof ext.state;
         let originalRgApi: typeof ext.rgApiV2;
         let refreshedIds: string[];
@@ -183,7 +208,10 @@ suite('Delete container apps and environments', () => {
 
         teardown(() => {
             ContainerAppItem.Get = originalGet;
+            ContainerAppItem.List = originalList;
             DeleteAllContainerAppsStep.prototype.execute = originalExecute;
+            DeleteManagedEnvironmentStep.prototype.execute = originalExecuteEnvironment;
+            ext.branchDataProvider = originalBranchDataProvider;
             ext.state.dispose();
             ext.state = originalState;
             ext.rgApiV2 = originalRgApi;
@@ -193,6 +221,18 @@ suite('Delete container apps and environments', () => {
             const context: IActionContext & { suppressPrompt?: boolean } = await createTestActionContext();
             context.suppressPrompt = true;
             await new ContainerAppItem(subscription, app).delete(context);
+        }
+
+        async function deleteEnvironment(prompts: string[]): Promise<void> {
+            const context: IActionContext = await createTestActionContext();
+            // Which prompt is shown depends on the `deleteConfirmation` setting
+            context.ui = {
+                onDidFinishPrompt: () => ({ dispose: () => undefined }),
+                showWarningMessage: async (message: string) => { prompts.push(message); return DialogResponses.deleteResponse; },
+                showInputBox: async (options: { prompt: string }) => { prompts.push(options.prompt); return 'environment'; },
+            } as unknown as IActionContext['ui'];
+            const environment = { id: environmentId, name: 'environment', resourceGroup: 'resource-group', location: 'eastus' };
+            await deleteManagedEnvironment(context, new ManagedEnvironmentItem(subscription, {} as AzureResource, environment));
         }
 
         test('says that a missing app no longer exists and only refreshes its environment', async () => {
@@ -234,6 +274,22 @@ suite('Delete container apps and environments', () => {
             assert.strictEqual(deleted, true);
             assert.strictEqual(activityCount, 1);
             assert.deepStrictEqual(refreshedIds, [appId, environmentId]);
+        });
+
+        test('deletes the apps of an environment in their own resource groups', async () => {
+            const prompts: string[] = [];
+            let containerApps: IDeleteContainerAppWizardContext['containerApps'] | undefined;
+            let environmentDeleted = false;
+            ext.branchDataProvider = { refresh: () => undefined } as unknown as typeof ext.branchDataProvider;
+            ContainerAppItem.List = async () => [{ ...app, resourceGroup: 'group-1' }, { ...app, resourceGroup: 'group-2' }];
+            DeleteAllContainerAppsStep.prototype.execute = async context => { containerApps = context.containerApps; };
+            DeleteManagedEnvironmentStep.prototype.execute = async () => { environmentDeleted = true; };
+
+            await deleteEnvironment(prompts);
+            assert.deepStrictEqual(containerApps, [{ name: 'app', resourceGroup: 'group-1' }, { name: 'app', resourceGroup: 'group-2' }]);
+            assert.strictEqual(environmentDeleted, true);
+            assert.strictEqual(prompts.length, 1);
+            assert.match(prompts[0], /delete 2 container app\(s\)/);
         });
     });
 });

@@ -170,9 +170,8 @@ export class ContainerAppItem implements ContainerAppsItem, RevisionsDraftModel 
 
         const wizardContext: IDeleteContainerAppWizardContext = {
             activityTitle: deleteContainerApp,
-            containerAppNames: this.name,
+            containerApps: [{ name: this.name, resourceGroup: this.resourceGroup }],
             subscription: createSubscriptionContext(this.subscription),
-            resourceGroupName: this.resourceGroup,
             ...context,
             ...await createActivityContext()
         };

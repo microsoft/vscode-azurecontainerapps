@@ -16,17 +16,16 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
     public priority: number = 100;
 
     public async execute(context: IDeleteContainerAppWizardContext, progress: Progress<{ message?: string | undefined; increment?: number | undefined }>): Promise<void> {
-        const containerAppNames: string[] = Array.isArray(context.containerAppNames) ? context.containerAppNames : [context.containerAppNames];
         const webClient: ContainerAppsAPIClient = await createContainerAppsAPIClient([context, context.subscription]);
 
-        for (const containerAppName of containerAppNames) {
+        for (const { name: containerAppName, resourceGroup } of context.containerApps) {
             const deleting: string = localize('deletingContainerApp', 'Deleting container app "{0}"...', containerAppName);
             const deleted: string = localize('deletedContainerApp', 'Deleted container app "{0}".', containerAppName);
 
             progress.report({ message: deleting });
 
             try {
-                await webClient.containerApps.beginDeleteAndWait(context.resourceGroupName, containerAppName);
+                await webClient.containerApps.beginDeleteAndWait(resourceGroup, containerAppName);
             } catch (error) {
                 if (!isSuccessStatusError(error)) {
                     throw error;
@@ -38,6 +37,6 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
     }
 
     public shouldExecute(context: IDeleteContainerAppWizardContext): boolean {
-        return !!context.containerAppNames?.length;
+        return !!context.containerApps?.length;
     }
 }

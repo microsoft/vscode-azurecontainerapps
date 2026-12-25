@@ -10,5 +10,5 @@ export interface IDeleteManagedEnvironmentContext extends IActionContext, Execut
     resourceGroupName: string;
     managedEnvironmentName: string;
 
-    containerAppNames: string[];
+    containerApps: { name: string; resourceGroup: string }[];
 }
