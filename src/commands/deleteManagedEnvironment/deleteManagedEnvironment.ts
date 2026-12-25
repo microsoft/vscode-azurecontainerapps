@@ -7,9 +7,10 @@ import { getResourceGroupFromId } from "@microsoft/vscode-azext-azureutils";
 import { AzureWizard, createSubscriptionContext, type IActionContext } from "@microsoft/vscode-azext-utils";
 import { ext } from "../../extensionVariables";
 import { ContainerAppItem } from "../../tree/ContainerAppItem";
-import { type ManagedEnvironmentItem } from "../../tree/ManagedEnvironmentItem";
+import { ManagedEnvironmentItem } from "../../tree/ManagedEnvironmentItem";
 import { createActivityContext } from "../../utils/activityUtils";
 import { localize } from "../../utils/localize";
+import { throwIfNotFound } from "../../utils/notFoundError";
 import { pickEnvironment } from "../../utils/pickItem/pickEnvironment";
 import { DeleteAllContainerAppsStep } from "../deleteContainerApp/DeleteAllContainerAppsStep";
 import { DeleteEnvironmentConfirmationStep } from "./DeleteEnvironmentConfirmationStep";
@@ -30,7 +31,8 @@ export async function deleteManagedEnvironment(context: IActionContext, node?: M
         subscription: createSubscriptionContext(subscription),
         resourceGroupName: resourceGroupName,
         managedEnvironmentName: managedEnvironment.name,
-        containerAppNames: containerApps.map(ca => ca.name),
+        containerApps: containerApps.map(({ name, resourceGroup }) => ({ name, resourceGroup })),
+        managedEnvironmentId: managedEnvironment.id,
     };
 
     const wizard = new AzureWizard<IDeleteManagedEnvironmentContext>(wizardContext, {
@@ -41,9 +43,15 @@ export async function deleteManagedEnvironment(context: IActionContext, node?: M
 
     await wizard.prompt();
 
-    await ext.state.showDeleting(managedEnvironment.id, async () => {
-        await wizard.execute();
-    });
-
-    ext.branchDataProvider.refresh();
+    try {
+        await throwIfNotFound(
+            () => ManagedEnvironmentItem.Get(context, subscription, resourceGroupName, managedEnvironment.name),
+            localize('managedEnvNoLongerExists', 'Container apps environment "{0}" no longer exists.', managedEnvironment.name));
+        await ext.state.showDeleting(managedEnvironment.id, async () => {
+            await wizard.execute();
+        });
+    } finally {
+        // Also refresh after a failure, otherwise the item keeps showing "Deleting..."
+        ext.branchDataProvider.refresh();
+    }
 }

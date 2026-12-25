@@ -17,6 +17,7 @@ import { areTemplateValuesEqual } from "../utils/areTemplateValuesEqual";
 import { createContainerAppsAPIClient, createContainerAppsClient } from "../utils/azureClients";
 import { createPortalUrl } from "../utils/createPortalUrl";
 import { localize } from "../utils/localize";
+import { throwIfNotFound } from "../utils/notFoundError";
 import { treeUtils } from "../utils/treeUtils";
 import { type ContainerAppsItem, type TreeElementBase } from "./ContainerAppsBranchDataProvider";
 import { LogsGroupItem } from "./LogsGroupItem";
@@ -142,7 +143,7 @@ export class ContainerAppItem implements ContainerAppsItem, RevisionsDraftModel 
         const subContext = createSubscriptionContext(subscription);
         const client: ContainerAppsAPIClient = await createContainerAppsAPIClient([context, subContext]);
         return (await uiUtils.listAllIterator(client.containerApps.listBySubscription()))
-            .filter(ca => ca.managedEnvironmentId && ca.managedEnvironmentId === managedEnvironmentId)
+            .filter(ca => ca.managedEnvironmentId?.toLowerCase() === managedEnvironmentId.toLowerCase())
             .map(ContainerAppItem.CreateContainerAppModel);
     }
 
@@ -169,9 +170,8 @@ export class ContainerAppItem implements ContainerAppsItem, RevisionsDraftModel 
 
         const wizardContext: IDeleteContainerAppWizardContext = {
             activityTitle: deleteContainerApp,
-            containerAppNames: this.name,
+            containerApps: [{ name: this.name, resourceGroup: this.resourceGroup }],
             subscription: createSubscriptionContext(this.subscription),
-            resourceGroupName: this.resourceGroup,
             ...context,
             ...await createActivityContext()
         };
@@ -185,10 +185,18 @@ export class ContainerAppItem implements ContainerAppsItem, RevisionsDraftModel 
             await wizard.prompt();
         }
 
-        await ext.state.showDeleting(this.containerApp.id, async () => {
-            await wizard.execute();
-        });
-        ext.state.notifyChildrenChanged(this.containerApp.managedEnvironmentId);
+        try {
+            // Check before `showDeleting`, which refreshes this item. If the item is expanded, loading the children of a missing app shows a second error.
+            await throwIfNotFound(
+                () => ContainerAppItem.Get(context, this.subscription, this.resourceGroup, this.name),
+                localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', this.name));
+            await ext.state.showDeleting(this.containerApp.id, async () => {
+                await wizard.execute();
+            });
+        } finally {
+            // Also refresh after a failure, otherwise the item stays stale or keeps showing "Deleting..."
+            ext.state.notifyChildrenChanged(this.containerApp.managedEnvironmentId);
+        }
     }
 
     hasUnsavedChanges(): boolean {
