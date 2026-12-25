@@ -196,6 +196,33 @@ suite('Delete container apps and environments', () => {
                 });
             }
 
+            test('deletes the rest and the environment when an app disappears just before its delete', async () => {
+                respond = (response, method) => {
+                    if (method === 'GET') {
+                        sendApp(response);
+                    } else if (requests.at(-1)?.endsWith('/app-1')) {
+                        send(response, 404, { error: { code: 'ResourceNotFound', message: 'Not found.' } });
+                    } else {
+                        send(response, 204);
+                    }
+                };
+
+                await deleteApps();
+                await steps[1].execute();
+                assert.deepStrictEqual(requests, [
+                    `GET ${groupPath}/app-1`,
+                    `DELETE ${groupPath}/app-1`,
+                    `GET ${groupPath}/app-2`,
+                    `DELETE ${groupPath}/app-2`,
+                    'DELETE /subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/managedEnvironments/environment',
+                ]);
+                assert.deepStrictEqual(logs, [
+                    'Container app "app-1" no longer exists.',
+                    'Deleted container app "app-2".',
+                    'Deleted container apps environment "environment".',
+                ]);
+            });
+
             test('stops when checking an accepted delete returns a 404', async () => {
                 respond = (response, method, endpoint) => {
                     if (method === 'DELETE') {

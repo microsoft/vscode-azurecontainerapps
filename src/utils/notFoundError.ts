@@ -3,14 +3,14 @@
  *  Licensed under the MIT License. See License.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { isRestError } from "@azure/core-rest-pipeline";
+import { isRestError, type RestError } from "@azure/core-rest-pipeline";
 
 const notFoundCodes: string[] = ['ResourceNotFound', 'ResourceGroupNotFound', 'ContainerAppNotFound', 'ManagedEnvironmentNotFound'];
 
 /**
  * Only matches codes that prove the resource is gone. Other 404s, such as "SubscriptionNotFound", do not.
  */
-export function isNotFoundError(error: unknown): boolean {
+export function isNotFoundError(error: unknown): error is RestError {
     return isRestError(error) && error.statusCode === 404 && !!error.code && notFoundCodes.includes(error.code);
 }
 

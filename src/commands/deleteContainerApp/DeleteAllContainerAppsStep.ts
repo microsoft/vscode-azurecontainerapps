@@ -22,6 +22,7 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
         for (const { name: containerAppName, resourceGroup } of context.containerApps) {
             const deleting: string = localize('deletingContainerApp', 'Deleting container app "{0}"...', containerAppName);
             const deleted: string = localize('deletedContainerApp', 'Deleted container app "{0}".', containerAppName);
+            const noLongerExists: string = localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', containerAppName);
 
             progress.report({ message: deleting });
 
@@ -34,7 +35,7 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
                         throw error;
                     }
 
-                    ext.outputChannel.appendLog(localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', containerAppName));
+                    ext.outputChannel.appendLog(noLongerExists);
                     continue;
                 }
 
@@ -52,6 +53,12 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
             try {
                 await webClient.containerApps.beginDeleteAndWait(resourceGroup, containerAppName);
             } catch (error) {
+                // Only the delete request itself proves the app is gone. A 404 while polling can mean that just the operation is missing.
+                if (context.managedEnvironmentId && isNotFoundError(error) && error.request?.method === 'DELETE') {
+                    ext.outputChannel.appendLog(noLongerExists);
+                    continue;
+                }
+
                 if (!isSuccessStatusError(error)) {
                     throw error;
                 }
