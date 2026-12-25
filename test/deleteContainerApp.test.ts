@@ -159,6 +159,31 @@ suite('Delete container apps and environments', () => {
                 'DELETE /subscriptions/subscription/resourceGroups/group-2/providers/Microsoft.App/containerApps/app',
             ]);
         });
+
+        test('skips a missing app and deletes the rest when deleting an environment', async () => {
+            respond = response => requests.length === 1 ? send(response, 404, { error: { code: 'ResourceNotFound', message: 'Not found.' } }) : send(response, 204);
+            const context = {
+                ...await createContext(),
+                containerApps: [{ name: 'app-1', resourceGroup: 'group' }, { name: 'app-2', resourceGroup: 'group' }],
+                skipMissingContainerApps: true,
+            } as unknown as IDeleteContainerAppWizardContext;
+
+            await new DeleteAllContainerAppsStep().execute(context, { report: () => undefined });
+            assert.deepStrictEqual(logs, ['Container app "app-1" no longer exists.', 'Deleted container app "app-2".']);
+        });
+
+        test('still fails for other errors when deleting an environment', async () => {
+            respond = response => send(response, 409);
+            const context = {
+                ...await createContext(),
+                containerApps: [{ name: 'app-1', resourceGroup: 'group' }, { name: 'app-2', resourceGroup: 'group' }],
+                skipMissingContainerApps: true,
+            } as unknown as IDeleteContainerAppWizardContext;
+
+            await assert.rejects(new DeleteAllContainerAppsStep().execute(context, { report: () => undefined }));
+            assert.strictEqual(requests.length, 1);
+            assert.deepStrictEqual(logs, []);
+        });
     });
 
     suite('commands', () => {
@@ -166,6 +191,7 @@ suite('Delete container apps and environments', () => {
         const appId = '/subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/containerApps/app';
         const originalGet = ContainerAppItem.Get;
         const originalList = ContainerAppItem.List;
+        const originalGetEnvironment = ManagedEnvironmentItem.Get;
         const originalExecute = DeleteAllContainerAppsStep.prototype.execute;
         const originalExecuteEnvironment = DeleteManagedEnvironmentStep.prototype.execute;
         const originalBranchDataProvider = ext.branchDataProvider;
@@ -209,6 +235,7 @@ suite('Delete container apps and environments', () => {
         teardown(() => {
             ContainerAppItem.Get = originalGet;
             ContainerAppItem.List = originalList;
+            ManagedEnvironmentItem.Get = originalGetEnvironment;
             DeleteAllContainerAppsStep.prototype.execute = originalExecute;
             DeleteManagedEnvironmentStep.prototype.execute = originalExecuteEnvironment;
             ext.branchDataProvider = originalBranchDataProvider;
@@ -223,6 +250,8 @@ suite('Delete container apps and environments', () => {
             await new ContainerAppItem(subscription, app).delete(context);
         }
 
+        const environment = { id: environmentId, name: 'environment', resourceGroup: 'resource-group', location: 'eastus' };
+
         async function deleteEnvironment(prompts: string[]): Promise<void> {
             const context: IActionContext = await createTestActionContext();
             // Which prompt is shown depends on the `deleteConfirmation` setting
@@ -231,7 +260,6 @@ suite('Delete container apps and environments', () => {
                 showWarningMessage: async (message: string) => { prompts.push(message); return DialogResponses.deleteResponse; },
                 showInputBox: async (options: { prompt: string }) => { prompts.push(options.prompt); return 'environment'; },
             } as unknown as IActionContext['ui'];
-            const environment = { id: environmentId, name: 'environment', resourceGroup: 'resource-group', location: 'eastus' };
             await deleteManagedEnvironment(context, new ManagedEnvironmentItem(subscription, {} as AzureResource, environment));
         }
 
@@ -279,17 +307,37 @@ suite('Delete container apps and environments', () => {
         test('deletes the apps of an environment in their own resource groups', async () => {
             const prompts: string[] = [];
             let containerApps: IDeleteContainerAppWizardContext['containerApps'] | undefined;
+            let skipMissing: boolean | undefined;
             let environmentDeleted = false;
             ext.branchDataProvider = { refresh: () => undefined } as unknown as typeof ext.branchDataProvider;
+            ManagedEnvironmentItem.Get = async () => environment;
             ContainerAppItem.List = async () => [{ ...app, resourceGroup: 'group-1' }, { ...app, resourceGroup: 'group-2' }];
-            DeleteAllContainerAppsStep.prototype.execute = async context => { containerApps = context.containerApps; };
+            DeleteAllContainerAppsStep.prototype.execute = async context => {
+                containerApps = context.containerApps;
+                skipMissing = context.skipMissingContainerApps;
+            };
             DeleteManagedEnvironmentStep.prototype.execute = async () => { environmentDeleted = true; };
 
             await deleteEnvironment(prompts);
             assert.deepStrictEqual(containerApps, [{ name: 'app', resourceGroup: 'group-1' }, { name: 'app', resourceGroup: 'group-2' }]);
+            assert.strictEqual(skipMissing, true);
             assert.strictEqual(environmentDeleted, true);
             assert.strictEqual(prompts.length, 1);
             assert.match(prompts[0], /delete 2 container app\(s\)/);
+        });
+
+        test('says that a missing environment no longer exists and refreshes the tree', async () => {
+            let deleted = false;
+            let refreshCount = 0;
+            ext.branchDataProvider = { refresh: () => { refreshCount += 1; } } as unknown as typeof ext.branchDataProvider;
+            ManagedEnvironmentItem.Get = async () => { throw new RestError('Not found.', { code: 'ResourceNotFound', statusCode: 404 }); };
+            ContainerAppItem.List = async () => [];
+            DeleteManagedEnvironmentStep.prototype.execute = async () => { deleted = true; };
+
+            await assert.rejects(deleteEnvironment([]), { message: 'Container apps environment "environment" no longer exists.' });
+            assert.strictEqual(deleted, false);
+            assert.strictEqual(activityCount, 0);
+            assert.strictEqual(refreshCount, 1);
         });
     });
 });

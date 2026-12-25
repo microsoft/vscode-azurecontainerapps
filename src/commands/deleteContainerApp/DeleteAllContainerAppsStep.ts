@@ -10,6 +10,7 @@ import { ext } from "../../extensionVariables";
 import { createContainerAppsAPIClient } from "../../utils/azureClients";
 import { isSuccessStatusError } from "../../utils/isSuccessStatusError";
 import { localize } from "../../utils/localize";
+import { isNotFoundError } from "../../utils/notFoundError";
 import { type IDeleteContainerAppWizardContext } from "./IDeleteContainerAppWizardContext";
 
 export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteContainerAppWizardContext> {
@@ -27,6 +28,11 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
             try {
                 await webClient.containerApps.beginDeleteAndWait(resourceGroup, containerAppName);
             } catch (error) {
+                if (context.skipMissingContainerApps && isNotFoundError(error)) {
+                    ext.outputChannel.appendLog(localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', containerAppName));
+                    continue;
+                }
+
                 if (!isSuccessStatusError(error)) {
                     throw error;
                 }
