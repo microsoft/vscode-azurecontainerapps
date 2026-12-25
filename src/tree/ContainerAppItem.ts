@@ -4,6 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { KnownActiveRevisionsMode, type ContainerApp, type ContainerAppsAPIClient, type Revision, type Template } from "@azure/arm-appcontainers";
+import { isRestError } from "@azure/core-rest-pipeline";
 import { getResourceGroupFromId, uiUtils } from "@microsoft/vscode-azext-azureutils";
 import { AzureWizard, DeleteConfirmationStep, callWithTelemetryAndErrorHandling, createContextValue, createSubscriptionContext, nonNullProp, nonNullValue, nonNullValueAndProp, type IActionContext } from "@microsoft/vscode-azext-utils";
 import { type AzureSubscription, type ViewPropertiesModel } from "@microsoft/vscode-azureresources-api";
@@ -185,10 +186,30 @@ export class ContainerAppItem implements ContainerAppsItem, RevisionsDraftModel 
             await wizard.prompt();
         }
 
-        await ext.state.showDeleting(this.containerApp.id, async () => {
-            await wizard.execute();
-        });
-        ext.state.notifyChildrenChanged(this.containerApp.managedEnvironmentId);
+        try {
+            // Check before `showDeleting`, which refreshes this item. If the item is expanded, loading the children of a missing app shows a second error.
+            await this.verifyExists(context);
+            await ext.state.showDeleting(this.containerApp.id, async () => {
+                await wizard.execute();
+            });
+        } finally {
+            // Also refresh after a failure, otherwise the item stays stale or keeps showing "Deleting..."
+            ext.state.notifyChildrenChanged(this.containerApp.managedEnvironmentId);
+        }
+    }
+
+    /**
+     * The tree can still list an app that was deleted elsewhere. A delete request can't be relied on to report this because ARM may answer it with a 204.
+     */
+    private async verifyExists(context: IActionContext): Promise<void> {
+        try {
+            await ContainerAppItem.Get(context, this.subscription, this.resourceGroup, this.name);
+        } catch (error) {
+            if (isRestError(error) && error.statusCode === 404) {
+                throw new Error(localize('containerAppNoLongerExists', 'Container app "{0}" no longer exists.', this.name), { cause: error });
+            }
+            throw error;
+        }
     }
 
     hasUnsavedChanges(): boolean {

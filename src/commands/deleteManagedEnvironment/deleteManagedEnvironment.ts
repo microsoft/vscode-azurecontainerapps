@@ -41,9 +41,12 @@ export async function deleteManagedEnvironment(context: IActionContext, node?: M
 
     await wizard.prompt();
 
-    await ext.state.showDeleting(managedEnvironment.id, async () => {
-        await wizard.execute();
-    });
-
-    ext.branchDataProvider.refresh();
+    try {
+        await ext.state.showDeleting(managedEnvironment.id, async () => {
+            await wizard.execute();
+        });
+    } finally {
+        // Also refresh after a failure, otherwise the item keeps showing "Deleting..."
+        ext.branchDataProvider.refresh();
+    }
 }

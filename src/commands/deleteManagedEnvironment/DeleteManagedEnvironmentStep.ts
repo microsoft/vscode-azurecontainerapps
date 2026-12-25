@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { type ContainerAppsAPIClient } from "@azure/arm-appcontainers";
-import { AzureWizardExecuteStep, parseError } from "@microsoft/vscode-azext-utils";
+import { AzureWizardExecuteStep } from "@microsoft/vscode-azext-utils";
 import { type Progress } from "vscode";
 import { ext } from "../../extensionVariables";
 import { createContainerAppsAPIClient } from "../../utils/azureClients";
+import { isSuccessStatusError } from "../../utils/isSuccessStatusError";
 import { localize } from "../../utils/localize";
 import { type IDeleteManagedEnvironmentContext } from "./IDeleteManagedEnvironmentContext";
 
@@ -23,10 +24,7 @@ export class DeleteManagedEnvironmentStep extends AzureWizardExecuteStep<IDelete
         try {
             await client.managedEnvironments.beginDeleteAndWait(context.resourceGroupName, context.managedEnvironmentName);
         } catch (error) {
-            const pError = parseError(error);
-            // a 204 indicates a success, but sdk is catching it as an exception:
-            // Received unexpected HTTP status code 204 while polling. This may indicate a server issue.
-            if (Number(pError.errorType) < 200 || Number(pError.errorType) >= 300) {
+            if (!isSuccessStatusError(error)) {
                 throw error;
             }
         }
