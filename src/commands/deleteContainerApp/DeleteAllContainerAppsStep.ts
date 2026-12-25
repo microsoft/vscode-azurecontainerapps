@@ -53,8 +53,8 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
             try {
                 await webClient.containerApps.beginDeleteAndWait(resourceGroup, containerAppName);
             } catch (error) {
-                // Only the delete request itself proves the app is gone. A 404 while polling can mean that just the operation is missing.
-                if (context.managedEnvironmentId && isNotFoundError(error) && error.request?.method === 'DELETE') {
+                // The error can come from another URL, e.g. while polling or after a redirect, so check the app itself
+                if (context.managedEnvironmentId && isNotFoundError(error) && await this.isMissing(webClient, resourceGroup, containerAppName)) {
                     ext.outputChannel.appendLog(noLongerExists);
                     continue;
                 }
@@ -70,5 +70,14 @@ export class DeleteAllContainerAppsStep extends AzureWizardExecuteStep<IDeleteCo
 
     public shouldExecute(context: IDeleteContainerAppWizardContext): boolean {
         return !!context.containerApps?.length;
+    }
+
+    private async isMissing(client: ContainerAppsAPIClient, resourceGroup: string, containerAppName: string): Promise<boolean> {
+        try {
+            await client.containerApps.get(resourceGroup, containerAppName);
+            return false;
+        } catch (error) {
+            return isNotFoundError(error);
+        }
     }
 }

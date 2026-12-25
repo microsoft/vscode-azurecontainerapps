@@ -196,47 +196,87 @@ suite('Delete container apps and environments', () => {
                 });
             }
 
-            test('deletes the rest and the environment when an app disappears just before its delete', async () => {
-                respond = (response, method) => {
-                    if (method === 'GET') {
-                        sendApp(response);
-                    } else if (requests.at(-1)?.endsWith('/app-1')) {
-                        send(response, 404, { error: { code: 'ResourceNotFound', message: 'Not found.' } });
-                    } else {
-                        send(response, 204);
-                    }
-                };
-
-                await deleteApps();
-                await steps[1].execute();
-                assert.deepStrictEqual(requests, [
-                    `GET ${groupPath}/app-1`,
-                    `DELETE ${groupPath}/app-1`,
-                    `GET ${groupPath}/app-2`,
-                    `DELETE ${groupPath}/app-2`,
-                    'DELETE /subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/managedEnvironments/environment',
-                ]);
-                assert.deepStrictEqual(logs, [
-                    'Container app "app-1" no longer exists.',
-                    'Deleted container app "app-2".',
-                    'Deleted container apps environment "environment".',
-                ]);
-            });
-
-            test('stops when checking an accepted delete returns a 404', async () => {
-                respond = (response, method, endpoint) => {
-                    if (method === 'DELETE') {
+            const notFoundResponses = [
+                {
+                    name: 'the delete',
+                    sendDelete: (response: ServerResponse) => sendDeleteNotFound(response),
+                    extraRequests: [],
+                },
+                {
+                    name: 'a redirected delete',
+                    sendDelete: (response: ServerResponse, endpoint: string) => {
+                        response.setHeader('location', `${endpoint}/redirected`);
+                        send(response, 307);
+                    },
+                    extraRequests: ['DELETE /redirected'],
+                },
+                {
+                    name: 'checking an accepted delete',
+                    sendDelete: (response: ServerResponse, endpoint: string) => {
                         response.setHeader('azure-asyncoperation', `${endpoint}/operation`);
                         send(response, 202);
-                    } else if (requests.at(-1) === 'GET /operation') {
-                        send(response, 404, { error: { code: 'ResourceNotFound', message: 'Operation not found.' } });
+                    },
+                    extraRequests: ['GET /operation'],
+                },
+            ];
+
+            function sendDeleteNotFound(response: ServerResponse): void {
+                send(response, 404, { error: { code: 'ResourceNotFound', message: 'Delete error.' } });
+            }
+
+            // Only the delete of app-1 fails. `sendSecondGet` answers the check that follows it.
+            function failFirstDelete(sendDelete: (response: ServerResponse, endpoint: string) => void, sendSecondGet: (response: ServerResponse) => void): void {
+                respond = (response, method, endpoint) => {
+                    const request = requests.at(-1);
+                    if (request === 'DELETE /redirected' || request === 'GET /operation') {
+                        sendDeleteNotFound(response);
+                    } else if (request === `DELETE ${groupPath}/app-1`) {
+                        sendDelete(response, endpoint);
+                    } else if (method === 'DELETE') {
+                        send(response, 204);
+                    } else if (request === `GET ${groupPath}/app-1` && requests.length > 1) {
+                        sendSecondGet(response);
                     } else {
                         sendApp(response);
                     }
                 };
+            }
 
-                await assert.rejects(deleteApps(), /Operation not found/);
-                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `DELETE ${groupPath}/app-1`, 'GET /operation']);
+            for (const { name, sendDelete, extraRequests } of notFoundResponses) {
+                const firstAppRequests = [`GET ${groupPath}/app-1`, `DELETE ${groupPath}/app-1`, ...extraRequests, `GET ${groupPath}/app-1`];
+
+                test(`deletes the rest and the environment when ${name} returns a 404 and the app is gone`, async () => {
+                    failFirstDelete(sendDelete, response => send(response, 404, { error: { code: 'ResourceNotFound', message: 'Not found.' } }));
+
+                    await deleteApps();
+                    await steps[1].execute();
+                    assert.deepStrictEqual(requests, [
+                        ...firstAppRequests,
+                        `GET ${groupPath}/app-2`,
+                        `DELETE ${groupPath}/app-2`,
+                        'DELETE /subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.App/managedEnvironments/environment',
+                    ]);
+                    assert.deepStrictEqual(logs, [
+                        'Container app "app-1" no longer exists.',
+                        'Deleted container app "app-2".',
+                        'Deleted container apps environment "environment".',
+                    ]);
+                });
+
+                test(`stops when ${name} returns a 404 but the app still exists`, async () => {
+                    failFirstDelete(sendDelete, response => sendApp(response));
+
+                    await assert.rejects(deleteApps(), /Delete error/);
+                    assert.deepStrictEqual(requests, firstAppRequests);
+                    assert.deepStrictEqual(logs, []);
+                });
+            }
+
+            test('stops with the delete error when the app cannot be checked again', async () => {
+                failFirstDelete(sendDeleteNotFound, response => send(response, 403, { error: { code: 'AuthorizationFailed', message: 'Forbidden.' } }));
+
+                await assert.rejects(deleteApps(), /Delete error/);
+                assert.deepStrictEqual(requests, [`GET ${groupPath}/app-1`, `DELETE ${groupPath}/app-1`, `GET ${groupPath}/app-1`]);
                 assert.deepStrictEqual(logs, []);
             });
 
