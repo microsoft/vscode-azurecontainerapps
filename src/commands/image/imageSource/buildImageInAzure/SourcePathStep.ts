@@ -24,6 +24,7 @@ export class SourcePathStep extends AzureWizardPromptStep<BuildImageInAzureImage
                 canSelectFiles: false,
                 canSelectFolders: true,
             },
+            context.rootFolder,
         );
 
         if (srcPath) {

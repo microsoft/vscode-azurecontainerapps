@@ -3,13 +3,14 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { UserCancelledError, nonNullValue, type IActionContext, type IAzureQuickPickItem, type IAzureQuickPickOptions } from "@microsoft/vscode-azext-utils";
+import { AzExtUserInput, UserCancelledError, isCopilotUserInput, type IActionContext, type IAzureQuickPickItem, type IAzureQuickPickOptions } from "@microsoft/vscode-azext-utils";
 import { basename, relative } from "path";
 import { RelativePattern, Uri, workspace, type OpenDialogOptions, type WorkspaceFolder } from "vscode";
 import { browseItem, dockerfileGlobPattern, envFileGlobPattern } from "../constants";
 import { type SetTelemetryProps } from "../telemetry/SetTelemetryProps";
 import { type WorkspaceFileTelemetryProps as TelemetryProps } from "../telemetry/WorkspaceFileTelemetryProps";
 import { localize } from "./localize";
+import { getExternalPaths, isPathInside } from "./pathUtils";
 
 interface SelectWorkspaceFileOptions extends OpenDialogOptions {
     /**
@@ -38,12 +39,10 @@ export async function selectWorkspaceFile(
     globPattern?: string
 ): Promise<string | undefined> {
     const quickPicks: IAzureQuickPickItem<string | undefined>[] = [];
+    const rootFolder: WorkspaceFolder | undefined = context.rootFolder ?? (workspace.workspaceFolders?.length === 1 ? workspace.workspaceFolders[0] : undefined);
 
-    if (context.rootFolder || workspace.workspaceFolders?.length === 1) {
-        const pattern: RelativePattern = new RelativePattern(
-            context.rootFolder ?? nonNullValue(workspace.workspaceFolders?.[0]),
-            globPattern ?? '**/*'
-        );
+    if (rootFolder) {
+        const pattern: RelativePattern = new RelativePattern(rootFolder, globPattern ?? '**/*');
         const files: Uri[] = await workspace.findFiles(pattern);
 
         // If dockerfile(s), log the count
@@ -57,6 +56,7 @@ export async function selectWorkspaceFile(
         }
 
         if (options.autoSelectIfOne && files.length === 1) {
+            await confirmExternalPaths(context, rootFolder, [files[0].fsPath]);
             return files[0].fsPath;
         }
 
@@ -80,13 +80,14 @@ export async function selectWorkspaceFile(
         });
     }
 
-    return await quickPickWithBrowse(context, quickPicks, { placeHolder }, options, skipForNow);
+    return await quickPickWithBrowse(context, quickPicks, { placeHolder }, options, rootFolder, skipForNow);
 }
 
 /**
  * Shows a quick pick that includes a "Browse..." option. If the user selects "Browse..." and then
  * cancels the native file picker dialog, re-prompts the quick pick instead of exiting the wizard.
  *
+ * @param rootFolder - Asks before returning a listed pick that links outside of this folder. Never asks about browsed paths
  * @param skipValue - If the selected item's data matches this value, returns `undefined` (used for "Skip for now")
  */
 export async function quickPickWithBrowse(
@@ -94,13 +95,18 @@ export async function quickPickWithBrowse(
     picks: IAzureQuickPickItem<string | undefined>[],
     quickPickOptions: IAzureQuickPickOptions,
     openDialogOptions: OpenDialogOptions,
+    rootFolder: WorkspaceFolder | undefined,
     skipValue?: string,
 ): Promise<string | undefined> {
     while (true) {
         const input: string | undefined = (await context.ui.showQuickPick(picks, quickPickOptions)).data;
-        if (input === skipValue) {
+        if (skipValue && input === skipValue) {
             return undefined;
         } else if (input) {
+            // Picks that are visibly outside come from an earlier choice, so only ask about links
+            if (rootFolder && isPathInside(rootFolder.uri.fsPath, input)) {
+                await confirmExternalPaths(context, rootFolder, [input]);
+            }
             return input;
         } else {
             try {
@@ -113,6 +119,24 @@ export async function quickPickWithBrowse(
             }
         }
     }
+}
+
+/**
+ * Asks before using files or folders that resolve outside of the workspace folder.
+ */
+export async function confirmExternalPaths(context: IActionContext, rootFolder: WorkspaceFolder, targetPaths: string[]): Promise<void> {
+    const externalPaths: string[] = await getExternalPaths(rootFolder.uri.fsPath, targetPaths);
+    if (!externalPaths.length) {
+        return;
+    }
+
+    // Copilot answers prompts itself, so always show this one to the user
+    const ui = isCopilotUserInput(context) ? new AzExtUserInput(context) : context.ui;
+    await ui.showWarningMessage(
+        localize('confirmExternalPaths', 'This will use files outside the workspace folder "{0}". Do you want to continue?', rootFolder.name),
+        { modal: true, detail: externalPaths.join('\n\n'), stepName: 'confirmExternalPaths' },
+        { title: localize('continue', 'Continue') },
+    );
 }
 
 export async function getRootWorkspaceFolder(context: IActionContext, placeHolder?: string): Promise<WorkspaceFolder | undefined> {

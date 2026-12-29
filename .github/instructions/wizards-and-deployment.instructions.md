@@ -29,6 +29,9 @@ applyTo: "src/commands/createContainerApp/**/*.ts,src/commands/createManagedEnvi
   source/Dockerfile/env path validation, and opt-in saving. Use
   `dwpSettingUtilsV2` and `settingUtils` with the actual root folder; do not
   overwrite another monorepo app's settings or save credentials there.
+- Saved, listed, and API-provided paths go through `confirmExternalPaths` in
+  `src/utils/workspaceUtils.ts`, which asks before using files outside the
+  workspace folder. Paths chosen in the Browse dialog do not.
 - Remote builds use ACR source upload and scheduled Docker builds, not a local
   Docker daemon as a universal prerequisite. Preserve source-root-relative
   Dockerfile paths, archive/upload handling, failure logs, and temporary archive
