@@ -32,7 +32,7 @@ applyTo: "src/commands/createContainerApp/**/*.ts,src/commands/createManagedEnvi
 - Remote builds use ACR source upload and scheduled Docker builds, not a local
   Docker daemon as a universal prerequisite. Preserve source-root-relative
   Dockerfile paths, archive/upload handling, failure logs, and temporary archive
-  cleanup in `RunStep`. Do not include source contents or SAS URLs in telemetry.
+  cleanup in `UploadSourceCodeStep`. Do not include source contents or SAS URLs in telemetry.
 - Registry access has distinct Docker-login and managed-identity branches.
   Follow [Express compatibility instructions](express-compatibility.instructions.md)
   for mode-specific identity eligibility, access assessment, attachments, and

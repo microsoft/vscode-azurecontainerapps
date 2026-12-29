@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { type DockerBuildRequest as AcrDockerBuildRequest } from "@azure/arm-containerregistry";
-import { ActivityChildItem, ActivityChildType, AzExtFsExtra, AzureWizardExecuteStep, activityFailContext, activityFailIcon, activityProgressContext, activityProgressIcon, createContextValue, type ExecuteActivityOutput } from "@microsoft/vscode-azext-utils";
+import { ActivityChildItem, ActivityChildType, AzureWizardExecuteStep, activityFailContext, activityFailIcon, activityProgressContext, activityProgressIcon, createContextValue, type ExecuteActivityOutput } from "@microsoft/vscode-azext-utils";
 import retry from 'p-retry';
 import * as path from 'path';
 import { TreeItemCollapsibleState, type Progress } from "vscode";
@@ -19,36 +19,29 @@ export class RunStep<T extends BuildImageInAzureImageSourceContext> extends Azur
     public priority: number = 540;
 
     public async execute(context: T, progress: Progress<{ message?: string | undefined; increment?: number | undefined }>): Promise<void> {
-        // Need to keep the additional try wrapper here to execute finally, then we can catch any error that percolates up and display its output
-        try {
-            const runRequest: AcrDockerBuildRequest = {
-                type: 'DockerBuildRequest',
-                imageNames: [context.imageName],
-                isPushEnabled: true,
-                sourceLocation: context.uploadedSourceLocation,
-                platform: { os: context.os },
-                dockerFilePath: path.relative(context.srcPath, context.dockerfilePath)
-            };
+        const runRequest: AcrDockerBuildRequest = {
+            type: 'DockerBuildRequest',
+            imageNames: [context.imageName],
+            isPushEnabled: true,
+            sourceLocation: context.uploadedSourceLocation,
+            platform: { os: context.os },
+            dockerFilePath: path.relative(context.srcPath, context.dockerfilePath)
+        };
 
-            const retries = 3;
-            await retry(
-                async (currentAttempt: number): Promise<void> => {
-                    const message: string = currentAttempt === 1 ?
-                        localize('buildingImage', 'Building image...') :
-                        localize('buildingImageAttempt', 'Building image (Attempt {0}/{1})...', currentAttempt, retries + 1);
-                    progress.report({ message: message });
-                    ext.outputChannel.appendLog(message);
+        const retries = 3;
+        await retry(
+            async (currentAttempt: number): Promise<void> => {
+                const message: string = currentAttempt === 1 ?
+                    localize('buildingImage', 'Building image...') :
+                    localize('buildingImageAttempt', 'Building image (Attempt {0}/{1})...', currentAttempt, retries + 1);
+                progress.report({ message: message });
+                ext.outputChannel.appendLog(message);
 
-                    context.run = await context.client.registries.beginScheduleRunAndWait(context.resourceGroupName, context.registryName, runRequest);
+                context.run = await context.client.registries.beginScheduleRunAndWait(context.resourceGroupName, context.registryName, runRequest);
 
-                },
-                { retries, minTimeout: 2 * 1000 }
-            );
-        } finally {
-            if (await AzExtFsExtra.pathExists(context.tarFilePath)) {
-                await AzExtFsExtra.deleteResource(context.tarFilePath);
-            }
-        }
+            },
+            { retries, minTimeout: 2 * 1000 }
+        );
     }
 
     public shouldExecute(context: T): boolean {
