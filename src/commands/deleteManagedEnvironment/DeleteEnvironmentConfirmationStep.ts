@@ -14,7 +14,7 @@ export class DeleteEnvironmentConfirmationStep extends AzureWizardPromptStep<IDe
     public async prompt(context: IDeleteManagedEnvironmentContext): Promise<void> {
         this.managedEnvironmentName = context.managedEnvironmentName;
 
-        const numOfResources = context.containerAppNames.length;
+        const numOfResources = context.containerApps.length;
         const hasNoResources: boolean = !numOfResources;
 
         const deleteEnv: string = localize('confirmDeleteManagedEnv', 'Are you sure you want to delete container apps environment "{0}"?', this.managedEnvironmentName);
