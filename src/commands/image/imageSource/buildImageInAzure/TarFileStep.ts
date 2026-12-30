@@ -13,9 +13,8 @@ export class TarFileStep extends AzureWizardExecuteStep<BuildImageInAzureImageSo
     public priority: number = 520;
 
     public async execute(context: BuildImageInAzureImageSourceContext): Promise<void> {
-        // UploadSourceCodeStep removes this folder once the upload finishes
-        const tempDir: string = await mkdtemp(path.join(os.tmpdir(), 'aca-source-'));
-        context.tarFilePath = path.join(tempDir, 'source.tar.gz');
+        context.tempDirPath = await mkdtemp(path.join(os.tmpdir(), 'aca-source-'));
+        context.tarFilePath = path.join(context.tempDirPath, 'source.tar.gz');
     }
 
     public shouldExecute(context: BuildImageInAzureImageSourceContext): boolean {

@@ -26,59 +26,57 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
     private _sourceFilePath: string;
 
     public async execute(context: T, progress: Progress<{ message?: string | undefined; increment?: number | undefined }>): Promise<void> {
-        const tempDir: string = path.dirname(context.tarFilePath);
         try {
-            this._sourceFilePath = context.rootFolder.uri.fsPath === context.srcPath ? '.' : path.relative(context.rootFolder.uri.fsPath, context.srcPath);
-            context.telemetry.properties.sourceDepth = this._sourceFilePath === '.' ? '0' : String(this._sourceFilePath.split(path.sep).length);
-
-            if (!isPathInside(context.srcPath, context.dockerfilePath)) {
-                throw new Error(localize('dockerfileOutsideSource', 'The Dockerfile must be inside the source directory "{0}".', context.srcPath));
-            }
-
-            context.registryName = nonNullValue(context.registry?.name);
-            context.resourceGroupName = getResourceGroupFromId(nonNullValue(context.registry?.id));
-            context.client = await createContainerRegistryManagementClient(context);
-
-            progress.report({ message: localize('uploadingSourceCode', 'Uploading source code...') });
-
-            const source: string = path.join(context.rootFolder.uri.fsPath, this._sourceFilePath);
-            let items = await AzExtFsExtra.readDirectory(source);
-            items = items.filter(i => !vcsIgnoreList.includes(i.name));
-
-            await this.buildCustomDockerfileIfNecessary(context, tempDir);
-            if (this._customDockerfileDirPath) {
-                // Create an uncompressed tarball with the base project
-                const tempTarFilePath: string = path.join(tempDir, 'source.tar');
-                await tar.c({ cwd: source, file: tempTarFilePath }, items.map(i => path.relative(source, i.fsPath)));
-
-                // Append/Overwrite the original Dockerfile with the custom one that was made
-                await tar.r({ cwd: this._customDockerfileDirPath, file: tempTarFilePath }, [path.relative(source, context.dockerfilePath)]);
-
-                // Create the final compressed version
-                // Note: Noticed some hanging issues when using the async version to add existing tar archives;
-                // however, the issues seem to disappear when utilizing the sync version
-                tar.createSync({ cwd: tempDir, gzip: true, file: context.tarFilePath }, [`@${path.basename(tempTarFilePath)}`]);
-            } else {
-                await tar.c({ cwd: source, gzip: true, file: context.tarFilePath }, items.map(i => path.relative(source, i.fsPath)));
-            }
-
-            const sourceUploadLocation = await context.client.registries.getBuildSourceUploadUrl(context.resourceGroupName, context.registryName);
-            const uploadUrl: string = nonNullValue(sourceUploadLocation.uploadUrl);
-            const relativePath: string = nonNullValue(sourceUploadLocation.relativePath);
-
-            const storageBlob = await import('@azure/storage-blob');
-            const blobClient = new storageBlob.BlockBlobClient(uploadUrl);
-            await blobClient.uploadFile(context.tarFilePath);
-
-            context.uploadedSourceLocation = relativePath;
+            await this.uploadSourceCode(context, progress);
         } finally {
-            try {
-                await rm(tempDir, { recursive: true, force: true });
-            } catch {
-                // Don't halt the deploy process just because we couldn't delete the temp files, provide a warning instead
-                ext.outputChannel.appendLog(localize('errorDeletingTempFolder', 'Warning: Could not remove the temporary folder "{0}". Try removing it manually at a later time.', tempDir));
-            }
+            await this.deleteTempDir(context);
         }
+    }
+
+    private async uploadSourceCode(context: T, progress: Progress<{ message?: string | undefined; increment?: number | undefined }>): Promise<void> {
+        this._sourceFilePath = context.rootFolder.uri.fsPath === context.srcPath ? '.' : path.relative(context.rootFolder.uri.fsPath, context.srcPath);
+        context.telemetry.properties.sourceDepth = this._sourceFilePath === '.' ? '0' : String(this._sourceFilePath.split(path.sep).length);
+
+        if (!isPathInside(context.srcPath, context.dockerfilePath)) {
+            throw new Error(localize('dockerfileOutsideSource', 'The Dockerfile must be inside the source directory "{0}".', context.srcPath));
+        }
+
+        context.registryName = nonNullValue(context.registry?.name);
+        context.resourceGroupName = getResourceGroupFromId(nonNullValue(context.registry?.id));
+        context.client = await createContainerRegistryManagementClient(context);
+
+        progress.report({ message: localize('uploadingSourceCode', 'Uploading source code...') });
+
+        const source: string = path.join(context.rootFolder.uri.fsPath, this._sourceFilePath);
+        let items = await AzExtFsExtra.readDirectory(source);
+        items = items.filter(i => !vcsIgnoreList.includes(i.name));
+
+        await this.buildCustomDockerfileIfNecessary(context);
+        if (this._customDockerfileDirPath) {
+            // Create an uncompressed tarball with the base project
+            const tempTarFilePath: string = context.tarFilePath.replace(/\.tar\.gz/, '.tar');
+            await tar.c({ cwd: source, file: tempTarFilePath }, items.map(i => path.relative(source, i.fsPath)));
+
+            // Append/Overwrite the original Dockerfile with the custom one that was made
+            await tar.r({ cwd: this._customDockerfileDirPath, file: tempTarFilePath }, [path.relative(source, context.dockerfilePath)]);
+
+            // Create the final compressed version
+            // Note: Noticed some hanging issues when using the async version to add existing tar archives;
+            // however, the issues seem to disappear when utilizing the sync version
+            tar.createSync({ cwd: context.tempDirPath, gzip: true, file: context.tarFilePath }, [`@${path.basename(tempTarFilePath)}`]);
+        } else {
+            await tar.c({ cwd: source, gzip: true, file: context.tarFilePath }, items.map(i => path.relative(source, i.fsPath)));
+        }
+
+        const sourceUploadLocation = await context.client.registries.getBuildSourceUploadUrl(context.resourceGroupName, context.registryName);
+        const uploadUrl: string = nonNullValue(sourceUploadLocation.uploadUrl);
+        const relativePath: string = nonNullValue(sourceUploadLocation.relativePath);
+
+        const storageBlob = await import('@azure/storage-blob');
+        const blobClient = new storageBlob.BlockBlobClient(uploadUrl);
+        await blobClient.uploadFile(context.tarFilePath);
+
+        context.uploadedSourceLocation = relativePath;
     }
 
     public shouldExecute(context: T): boolean {
@@ -86,10 +84,21 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
     }
 
     /**
+     * Only warns if it fails, so it never stops the deploy or hides an earlier error
+     */
+    private async deleteTempDir(context: T): Promise<void> {
+        try {
+            await rm(context.tempDirPath, { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+            ext.outputChannel.appendLog(localize('errorDeletingTempFolder', 'Warning: Could not remove the temporary folder "{0}". Try removing it manually at a later time.', context.tempDirPath));
+        }
+    }
+
+    /**
      * Checks and creates a custom Dockerfile if necessary to be used in place of the original
      * @populates this._customDockerfileDirPath
      */
-    private async buildCustomDockerfileIfNecessary(context: T, tempDir: string): Promise<void> {
+    private async buildCustomDockerfileIfNecessary(context: T): Promise<void> {
         // Build a custom Dockerfile if it has ACR's unsupported `--platform` flag
         // See: https://github.com/Azure/acr/issues/697
         const platformRegex: RegExp = /^(FROM.*)\s--platform=\S+(.*)$/gm;
@@ -104,7 +113,7 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
         ext.outputChannel.appendLog(localize('removePlatformFlag', 'Detected a "--platform" flag in the Dockerfile. This flag is not supported in ACR. Attempting to provide a Dockerfile with the "--platform" flag removed.'));
         dockerfileContent = dockerfileContent.replace(platformRegex, '$1$2');
 
-        const customDockerfileDirPath: string = path.join(tempDir, 'dockerfile');
+        const customDockerfileDirPath: string = path.join(context.tempDirPath, 'dockerfile');
         const dockerfileRelativePath: string = path.relative(context.srcPath, context.dockerfilePath);
         const customDockerfilePath = path.join(customDockerfileDirPath, dockerfileRelativePath);
         await AzExtFsExtra.writeFile(customDockerfilePath, dockerfileContent);
