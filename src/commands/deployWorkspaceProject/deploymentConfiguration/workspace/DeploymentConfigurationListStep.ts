@@ -12,6 +12,7 @@ import { type WorkspaceDeploymentConfigurationContext } from "./WorkspaceDeploym
 import { ContainerAppVerifyStep } from "./azureResources/ContainerAppVerifyStep";
 import { ContainerRegistryVerifyStep } from "./azureResources/ContainerRegistryVerifyStep";
 import { ResourceGroupVerifyStep } from "./azureResources/ResourceGroupVerifyStep";
+import { ConfirmExternalPathsStep } from "./filePaths/ConfirmExternalPathsStep";
 import { DockerfileValidateStep } from "./filePaths/DockerfileValidateStep";
 import { EnvUseRemoteConfigurationPromptStep } from "./filePaths/EnvUseRemoteConfigurationPromptStep";
 import { EnvValidateStep } from "./filePaths/EnvValidateStep";
@@ -54,6 +55,8 @@ export class DeploymentConfigurationListStep extends AzureWizardPromptStep<Works
 
         return {
             promptSteps: [
+                // Keep this first, the env step below reads the env file while prompting
+                new ConfirmExternalPathsStep(),
                 new EnvUseRemoteConfigurationPromptStep(),
             ],
             executeSteps: [

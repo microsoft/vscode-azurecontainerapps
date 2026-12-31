@@ -98,7 +98,7 @@ export async function quickPickWithBrowse(
 ): Promise<string | undefined> {
     while (true) {
         const input: string | undefined = (await context.ui.showQuickPick(picks, quickPickOptions)).data;
-        if (input === skipValue) {
+        if (skipValue && input === skipValue) {
             return undefined;
         } else if (input) {
             return input;

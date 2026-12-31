@@ -18,6 +18,8 @@ export interface BuildImageInAzureImageSourceBaseContext extends ContainerRegist
     os: AcrBuildSupportedOS;
 
     uploadedSourceLocation: string;
+    /** Private temp folder for the build files. TarFileStep creates it and UploadSourceCodeStep deletes it. */
+    tempDirPath: string;
     tarFilePath: string;
 
     client: ContainerRegistryManagementClient;

@@ -5,14 +5,14 @@
 
 import { getResourceGroupFromId } from '@microsoft/vscode-azext-azureutils';
 import { ActivityChildItem, ActivityChildType, AzExtFsExtra, AzureWizardExecuteStep, activityFailContext, activityFailIcon, activityInfoContext, activityProgressContext, activityProgressIcon, activitySuccessContext, activitySuccessIcon, createContextValue, nonNullValue, type ActivityChildItemOptions, type ExecuteActivityOutput } from '@microsoft/vscode-azext-utils';
-import { randomUUID } from 'crypto';
-import { tmpdir } from 'os';
+import { rm } from 'fs/promises';
 import * as path from 'path';
 import * as tar from 'tar';
 import { ThemeColor, ThemeIcon, TreeItemCollapsibleState, type Progress } from 'vscode';
 import { ext } from '../../../../extensionVariables';
 import { createContainerRegistryManagementClient } from '../../../../utils/azureClients';
 import { localize } from '../../../../utils/localize';
+import { isPathInside } from '../../../../utils/pathUtils';
 import { type BuildImageInAzureImageSourceContext } from './BuildImageInAzureImageSourceContext';
 
 const vcsIgnoreList = ['.git', '.gitignore', '.bzr', 'bzrignore', '.hg', '.hgignore', '.svn'];
@@ -26,8 +26,20 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
     private _sourceFilePath: string;
 
     public async execute(context: T, progress: Progress<{ message?: string | undefined; increment?: number | undefined }>): Promise<void> {
+        try {
+            await this.uploadSourceCode(context, progress);
+        } finally {
+            await this.deleteTempDir(context);
+        }
+    }
+
+    private async uploadSourceCode(context: T, progress: Progress<{ message?: string | undefined; increment?: number | undefined }>): Promise<void> {
         this._sourceFilePath = context.rootFolder.uri.fsPath === context.srcPath ? '.' : path.relative(context.rootFolder.uri.fsPath, context.srcPath);
         context.telemetry.properties.sourceDepth = this._sourceFilePath === '.' ? '0' : String(this._sourceFilePath.split(path.sep).length);
+
+        if (!isPathInside(context.srcPath, context.dockerfilePath)) {
+            throw new Error(localize('dockerfileOutsideSource', 'The Dockerfile must be inside the source directory "{0}".', context.srcPath));
+        }
 
         context.registryName = nonNullValue(context.registry?.name);
         context.resourceGroupName = getResourceGroupFromId(nonNullValue(context.registry?.id));
@@ -51,16 +63,7 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
             // Create the final compressed version
             // Note: Noticed some hanging issues when using the async version to add existing tar archives;
             // however, the issues seem to disappear when utilizing the sync version
-            tar.createSync({ cwd: tmpdir(), gzip: true, file: context.tarFilePath }, [`@${path.basename(tempTarFilePath)}`]);
-
-            try {
-                // Remove temporarily created resources
-                await AzExtFsExtra.deleteResource(tempTarFilePath);
-                await AzExtFsExtra.deleteResource(this._customDockerfileDirPath, { recursive: true });
-            } catch {
-                // Swallow error, don't halt the deploy process just because we couldn't delete the temp files, provide a warning instead
-                ext.outputChannel.appendLog(localize('errorDeletingTempFiles', 'Warning: Could not remove some of the following temporary files: "{0}", "{1}". Try removing these manually at a later time.', tempTarFilePath, this._customDockerfileDirPath));
-            }
+            tar.createSync({ cwd: context.tempDirPath, gzip: true, file: context.tarFilePath }, [`@${path.basename(tempTarFilePath)}`]);
         } else {
             await tar.c({ cwd: source, gzip: true, file: context.tarFilePath }, items.map(i => path.relative(source, i.fsPath)));
         }
@@ -78,6 +81,17 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
 
     public shouldExecute(context: T): boolean {
         return !context.uploadedSourceLocation;
+    }
+
+    /**
+     * Only warns if it fails, so it never stops the deploy or hides an earlier error
+     */
+    private async deleteTempDir(context: T): Promise<void> {
+        try {
+            await rm(context.tempDirPath, { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+            ext.outputChannel.appendLog(localize('errorDeletingTempFolder', 'Warning: Could not remove the temporary folder "{0}". Try removing it manually at a later time.', context.tempDirPath));
+        }
     }
 
     /**
@@ -99,7 +113,7 @@ export class UploadSourceCodeStep<T extends BuildImageInAzureImageSourceContext>
         ext.outputChannel.appendLog(localize('removePlatformFlag', 'Detected a "--platform" flag in the Dockerfile. This flag is not supported in ACR. Attempting to provide a Dockerfile with the "--platform" flag removed.'));
         dockerfileContent = dockerfileContent.replace(platformRegex, '$1$2');
 
-        const customDockerfileDirPath: string = path.join(tmpdir(), randomUUID());
+        const customDockerfileDirPath: string = path.join(context.tempDirPath, 'dockerfile');
         const dockerfileRelativePath: string = path.relative(context.srcPath, context.dockerfilePath);
         const customDockerfilePath = path.join(customDockerfileDirPath, dockerfileRelativePath);
         await AzExtFsExtra.writeFile(customDockerfilePath, dockerfileContent);

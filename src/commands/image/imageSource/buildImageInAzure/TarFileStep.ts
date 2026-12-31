@@ -4,19 +4,17 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { AzureWizardExecuteStep } from "@microsoft/vscode-azext-utils";
+import { mkdtemp } from 'fs/promises';
 import * as os from 'os';
 import * as path from "path";
 import { type BuildImageInAzureImageSourceContext } from "./BuildImageInAzureImageSourceContext";
-
-const idPrecision = 6;
 
 export class TarFileStep extends AzureWizardExecuteStep<BuildImageInAzureImageSourceContext> {
     public priority: number = 520;
 
     public async execute(context: BuildImageInAzureImageSourceContext): Promise<void> {
-        const id: number = Math.floor(Math.random() * Math.pow(10, idPrecision));
-        const archive = `sourceArchive${id}.tar.gz`;
-        context.tarFilePath = path.join(os.tmpdir(), archive);
+        context.tempDirPath = await mkdtemp(path.join(os.tmpdir(), 'aca-source-'));
+        context.tarFilePath = path.join(context.tempDirPath, 'source.tar.gz');
     }
 
     public shouldExecute(context: BuildImageInAzureImageSourceContext): boolean {
