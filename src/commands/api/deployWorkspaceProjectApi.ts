@@ -7,9 +7,9 @@ import { type ResourceGroup } from "@azure/arm-resources";
 import { LocationListStep, ResourceGroupListStep, parseAzureResourceGroupId } from "@microsoft/vscode-azext-azureutils";
 import { callWithTelemetryAndErrorHandling, createSubscriptionContext, nonNullValueAndProp, subscriptionExperience, type IActionContext, type ISubscriptionActionContext, type ISubscriptionContext } from "@microsoft/vscode-azext-utils";
 import { type AzureSubscription } from "@microsoft/vscode-azureresources-api";
-import { Uri, workspace, type WorkspaceFolder } from "vscode";
+import { Uri, type WorkspaceFolder } from "vscode";
 import { ext } from "../../extensionVariables";
-import { confirmExternalPaths, getWorkspaceFolderFromPath } from "../../utils/workspaceUtils";
+import { getWorkspaceFolderFromPath } from "../../utils/workspaceUtils";
 import { ManagedEnvironmentNameStep } from "../createManagedEnvironment/ManagedEnvironmentNameStep";
 import { type DeployWorkspaceProjectContext } from "../deployWorkspaceProject/DeployWorkspaceProjectContext";
 import { getDeployWorkspaceProjectResults, type DeployWorkspaceProjectResults } from "../deployWorkspaceProject/getDeployWorkspaceProjectResults";
@@ -37,15 +37,6 @@ export async function deployWorkspaceProjectApiInternal(context: IActionContext,
         suppressContainerAppCreation,
         shouldSaveDeploySettings
     } = deployWorkspaceProjectOptions;
-
-    // The caller chose these paths, so ask about any that are outside of the workspace folder
-    const callerUris: Uri[] = [srcPath, dockerfilePath].flatMap(callerPath => callerPath ? Uri.file(callerPath) : []);
-    const workspaceFolder: WorkspaceFolder | undefined = callerUris
-        .map(uri => workspace.getWorkspaceFolder(uri))
-        .find(folder => !!folder) ?? workspace.workspaceFolders?.[0];
-    if (workspaceFolder) {
-        await confirmExternalPaths(context, workspaceFolder, callerUris.map(uri => uri.fsPath));
-    }
 
     const subscription: AzureSubscription = await subscriptionExperience(context, ext.rgApiV2.resources.azureResourceTreeDataProvider, {
         selectBySubscriptionId: getSubscriptionIdFromOptions(deployWorkspaceProjectOptions),

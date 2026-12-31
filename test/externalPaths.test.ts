@@ -3,15 +3,15 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { runWithTestActionContext } from '@microsoft/vscode-azext-utils';
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { Uri, type WorkspaceFolder } from 'vscode';
-import { browseItem } from '../src/constants';
+import { Uri } from 'vscode';
+import { ConfirmExternalPathsStep } from '../src/commands/deployWorkspaceProject/deploymentConfiguration/workspace/filePaths/ConfirmExternalPathsStep';
+import { type WorkspaceDeploymentConfigurationContext } from '../src/commands/deployWorkspaceProject/deploymentConfiguration/workspace/WorkspaceDeploymentConfigurationContext';
+import { type DeploymentConfigurationSettings } from '../src/commands/deployWorkspaceProject/settings/DeployWorkspaceProjectSettingsV2';
 import { getExternalPaths, isPathInside } from '../src/utils/pathUtils';
-import { quickPickWithBrowse } from '../src/utils/workspaceUtils';
 
 suite('external paths', () => {
     let testDir: string;
@@ -61,21 +61,17 @@ suite('external paths', () => {
         assert.deepStrictEqual(await getExternal('workspace', 'workspace/linked'), [sharedDir]);
     });
 
-    test('quickPickWithBrowse asks about listed folders that link outside, but not browsed ones', async () => {
-        const rootFolder: WorkspaceFolder = { uri: Uri.file(workspaceDir), name: 'workspace', index: 0 };
-        const picks = [
-            { label: 'src', data: path.join(workspaceDir, 'src') },
-            { label: 'linked', data: path.join(workspaceDir, 'linked') },
-            browseItem,
-        ];
+    test('ConfirmExternalPathsStep', async () => {
+        const shouldPrompt = async (deploymentConfigurationSettings: DeploymentConfigurationSettings) => {
+            const step = new ConfirmExternalPathsStep();
+            await step.configureBeforePrompt({ rootFolder: { uri: Uri.file(workspaceDir) }, deploymentConfigurationSettings } as WorkspaceDeploymentConfigurationContext);
+            return step.shouldPrompt();
+        };
 
-        await runWithTestActionContext('quickPickWithBrowse', async context => {
-            const pickFolder = () => quickPickWithBrowse(context, picks, {}, {}, rootFolder);
+        assert.ok(!await shouldPrompt({ srcPath: 'src', dockerfilePath: 'src', envPath: 'src' }));
 
-            // Fails when a prompt has no input and when an input isn't used
-            await context.ui.runWithInputs(['src'], pickFolder);
-            await context.ui.runWithInputs(['linked', 'Continue'], pickFolder);
-            await context.ui.runWithInputs([browseItem.label, sharedDir], pickFolder);
-        });
+        assert.ok(await shouldPrompt({ srcPath: '../shared' }));
+        assert.ok(await shouldPrompt({ dockerfilePath: '../shared' }));
+        assert.ok(await shouldPrompt({ envPath: '../shared' }));
     });
 });

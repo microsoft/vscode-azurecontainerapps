@@ -5,10 +5,9 @@
 
 import { AzureWizardPromptStep, nonNullProp } from '@microsoft/vscode-azext-utils';
 import * as path from 'path';
+import { localize } from '../../../../../utils/localize';
 import { getExternalPaths } from '../../../../../utils/pathUtils';
-import { confirmExternalPaths } from '../../../../../utils/workspaceUtils';
 import { type WorkspaceDeploymentConfigurationContext } from '../WorkspaceDeploymentConfigurationContext';
-import { useRemoteConfigurationKey } from './EnvUseRemoteConfigurationPromptStep';
 
 /**
  * Asks before using a saved configuration whose paths resolve outside of the workspace folder.
@@ -18,26 +17,20 @@ export class ConfirmExternalPathsStep<T extends WorkspaceDeploymentConfiguration
 
     public async configureBeforePrompt(context: T): Promise<void> {
         const rootPath: string = nonNullProp(context, 'rootFolder').uri.fsPath;
-        this.externalPaths = await getExternalPaths(rootPath, this.getConfigPaths(context).map(configPath => path.join(rootPath, configPath)));
+        const { srcPath, dockerfilePath, envPath } = nonNullProp(context, 'deploymentConfigurationSettings');
+        const savedPaths: string[] = [srcPath, dockerfilePath, envPath].filter((savedPath): savedPath is string => !!savedPath);
+        this.externalPaths = await getExternalPaths(rootPath, savedPaths.map(savedPath => path.join(rootPath, savedPath)));
     }
 
     public async prompt(context: T): Promise<void> {
-        await confirmExternalPaths(context, nonNullProp(context, 'rootFolder'), this.externalPaths);
+        await context.ui.showWarningMessage(
+            localize('confirmExternalPaths', 'This will use files outside the workspace folder "{0}". Do you want to continue?', nonNullProp(context, 'rootFolder').name),
+            { modal: true, detail: this.externalPaths.join('\n\n'), stepName: 'confirmExternalPaths' },
+            { title: localize('continue', 'Continue') },
+        );
     }
 
     public shouldPrompt(): boolean {
         return this.externalPaths.length > 0;
-    }
-
-    /**
-     * Returns the saved paths that later steps will use.
-     */
-    private getConfigPaths(context: T): string[] {
-        const settings = context.deploymentConfigurationSettings;
-        return [
-            context.srcPath ? undefined : settings?.srcPath,
-            context.dockerfilePath ? undefined : settings?.dockerfilePath,
-            settings?.envPath === useRemoteConfigurationKey ? undefined : settings?.envPath,
-        ].filter((configPath): configPath is string => !!configPath);
     }
 }
