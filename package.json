@@ -1037,6 +1037,9 @@
         "fs-extra": "^8.1.0",
         "tsx": "*"
     },
+    "overrides": {
+        "serialize-javascript": "^7.1.3"
+    },
     "dependencies": {
         "@azure/arm-appcontainers": "^4.0.0",
         "@azure/arm-authorization": "^9.0.0",
